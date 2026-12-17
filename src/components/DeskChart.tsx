@@ -20,16 +20,15 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import {
-  ActivePosition,
   Candle,
   ChartSeriesStyle,
   DeskSettings,
   IndicatorConfig,
   Instrument,
+  Position,
   Timeframe,
-  TIMEFRAME_SECONDS,
 } from '../types/desk';
-import { fmtPrice, fmtTimer, fmtUsd } from '../data/instruments';
+import { DeskTheme, fmtPrice, fmtQty, fmtUsd } from '../data/instruments';
 import { computeBollingerBands, computeEMA, computeVWAP } from '../services/indicators';
 
 export interface DeskChartHandle {
@@ -41,19 +40,15 @@ interface DeskChartProps {
   instrument: Instrument;
   timeframe: Timeframe;
   onTimeframeChange: (tf: Timeframe) => void;
-  positions: ActivePosition[];
-  selectedDurationSec: number;
+  position: Position | undefined;
   settings: DeskSettings;
   onChangeStyle: (style: ChartSeriesStyle) => void;
   onToggleIndicator: (key: keyof IndicatorConfig) => void;
   isLoading: boolean;
+  theme: DeskTheme;
 }
 
 const TIMEFRAMES: Timeframe[] = ['5s', '15s', '30s', '1m', '5m', '15m', '1h'];
-const UP = '#0ECB81';
-const DOWN = '#F6465D';
-const BG = '#090B0F';
-const BORDER = '#1A1F2B';
 
 export const DeskChart = React.memo(
   forwardRef<DeskChartHandle, DeskChartProps>(function DeskChart(
@@ -61,12 +56,12 @@ export const DeskChart = React.memo(
       instrument,
       timeframe,
       onTimeframeChange,
-      positions,
-      selectedDurationSec,
+      position,
       settings,
       onChangeStyle,
       onToggleIndicator,
       isLoading,
+      theme,
     },
     ref
   ) {
@@ -83,16 +78,24 @@ export const DeskChart = React.memo(
     const bbMidRef = useRef<ISeriesApi<'Line'> | null>(null);
     const bbLowerRef = useRef<ISeriesApi<'Line'> | null>(null);
 
-    // Direct DOM refs for OHLC readout (0 React re-renders per tick)
+    // Direct DOM refs for zero-React-rerender OHLCV & FPS readouts
     const oEl = useRef<HTMLSpanElement | null>(null);
     const hEl = useRef<HTMLSpanElement | null>(null);
     const lEl = useRef<HTMLSpanElement | null>(null);
     const cEl = useRef<HTMLSpanElement | null>(null);
     const pctEl = useRef<HTMLSpanElement | null>(null);
     const volEl = useRef<HTMLSpanElement | null>(null);
+    const fpsEl = useRef<HTMLSpanElement | null>(null);
 
     const candlesCacheRef = useRef<Candle[]>([]);
     const lastInstrumentIdRef = useRef<string>(instrument.id);
+    const lastBarTimeRef = useRef<number>(0);
+    const sizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+    const rightScaleWidthRef = useRef<number>(68);
+    const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
+    const pendingTickRef = useRef<{ candle: Candle; isNewBar: boolean } | null>(null);
+    const targetPriceRef = useRef<number>(0);
+    const smoothPriceRef = useRef<number>(0);
     const hoveringRef = useRef(false);
     const lastIndicatorRecalcRef = useRef(0);
 
@@ -101,21 +104,22 @@ export const DeskChart = React.memo(
       timeframe,
       currentPrice: 0,
       latestCandle: null as Candle | null,
-      positions,
-      selectedDurationSec,
+      position,
       chartStyle: settings.chartStyle,
       indicators: settings.indicators,
+      theme,
     });
 
     liveRef.current.instrument = instrument;
     liveRef.current.timeframe = timeframe;
-    liveRef.current.positions = positions;
-    liveRef.current.selectedDurationSec = selectedDurationSec;
+    liveRef.current.position = position;
     liveRef.current.chartStyle = settings.chartStyle;
     liveRef.current.indicators = settings.indicators;
+    liveRef.current.theme = theme;
 
     const writeOhlc = (c: Candle | null, dec: number) => {
       if (!c) return;
+      const t = liveRef.current.theme;
       const up = c.close >= c.open;
       const chg = c.open > 0 ? ((c.close - c.open) / c.open) * 100 : 0;
       if (oEl.current) oEl.current.textContent = fmtPrice(c.open, dec);
@@ -123,11 +127,11 @@ export const DeskChart = React.memo(
       if (lEl.current) lEl.current.textContent = fmtPrice(c.low, dec);
       if (cEl.current) {
         cEl.current.textContent = fmtPrice(c.close, dec);
-        cEl.current.style.color = up ? UP : DOWN;
+        cEl.current.style.color = up ? t.up : t.down;
       }
       if (pctEl.current) {
         pctEl.current.textContent = `${chg >= 0 ? '+' : ''}${chg.toFixed(3)}%`;
-        pctEl.current.style.color = up ? UP : DOWN;
+        pctEl.current.style.color = up ? t.up : t.down;
       }
       if (volEl.current) {
         volEl.current.textContent = c.volume.toFixed(2);
@@ -183,6 +187,7 @@ export const DeskChart = React.memo(
       const candles = candlesCacheRef.current;
       if (!chart || !main || candles.length === 0) return;
 
+      const t = liveRef.current.theme;
       if (liveRef.current.chartStyle === 'line') {
         const data: LineData[] = candles.map((c) => ({
           time: c.time as UTCTimestamp,
@@ -204,7 +209,7 @@ export const DeskChart = React.memo(
         const vData: HistogramData[] = candles.map((c) => ({
           time: c.time as UTCTimestamp,
           value: c.volume,
-          color: c.close >= c.open ? 'rgba(14, 203, 129, 0.24)' : 'rgba(246, 70, 93, 0.24)',
+          color: c.close >= c.open ? `${t.up}38` : `${t.down}38`,
         }));
         volSeriesRef.current.setData(vData);
       }
@@ -219,21 +224,37 @@ export const DeskChart = React.memo(
         setHistory(candles: Candle[]) {
           candlesCacheRef.current = candles;
           const last = candles[candles.length - 1] ?? null;
+          const close = last?.close ?? 0;
+          lastBarTimeRef.current = last?.time ?? 0;
           liveRef.current.latestCandle = last;
-          liveRef.current.currentPrice = last?.close ?? 0;
+          liveRef.current.currentPrice = close;
+          targetPriceRef.current = close;
+          smoothPriceRef.current = close;
+          pendingTickRef.current = null;
           populateMainSeries();
+          if (chartRef.current) {
+            rightScaleWidthRef.current = chartRef.current.priceScale('right').width() || 68;
+          }
           if (!hoveringRef.current) {
             writeOhlc(last, liveRef.current.instrument.priceDecimals);
           }
         },
         pushTick(candle: Candle, price: number) {
-          liveRef.current.latestCandle = candle;
-          liveRef.current.currentPrice = price;
-
           const cache = candlesCacheRef.current;
           if (cache.length > 0 && candle.time < cache[cache.length - 1].time) {
             return;
           }
+
+          if (lastBarTimeRef.current > 0 && candle.time > lastBarTimeRef.current) {
+            smoothPriceRef.current = price;
+          }
+          lastBarTimeRef.current = candle.time;
+
+          liveRef.current.latestCandle = candle;
+          liveRef.current.currentPrice = price;
+          targetPriceRef.current = price;
+          if (smoothPriceRef.current <= 0) smoothPriceRef.current = price;
+
           let isNewBar = false;
           if (cache.length > 0 && cache[cache.length - 1].time === candle.time) {
             cache[cache.length - 1] = candle;
@@ -243,53 +264,10 @@ export const DeskChart = React.memo(
             if (cache.length > 350) cache.shift();
           }
 
-          const main = mainSeriesRef.current;
-          if (main) {
-            try {
-              if (liveRef.current.chartStyle === 'line') {
-                (main as ISeriesApi<'Line'>).update({
-                  time: candle.time as UTCTimestamp,
-                  value: candle.close,
-                });
-              } else {
-                (main as ISeriesApi<'Candlestick'>).update({
-                  time: candle.time as UTCTimestamp,
-                  open: candle.open,
-                  high: candle.high,
-                  low: candle.low,
-                  close: candle.close,
-                });
-              }
-            } catch {
-              // Ignore transient update mismatch during series swap
-            }
-          }
-
-          if (volSeriesRef.current) {
-            try {
-              volSeriesRef.current.update({
-                time: candle.time as UTCTimestamp,
-                value: candle.volume,
-                color:
-                  candle.close >= candle.open
-                    ? 'rgba(14, 203, 129, 0.24)'
-                    : 'rgba(246, 70, 93, 0.24)',
-              });
-            } catch {
-              // Ignore transient update mismatch
-            }
-          }
-
-          // Recompute technical overlays on new bar or every 450ms for zero overhead
-          const now = performance.now();
-          if (isNewBar || now - lastIndicatorRecalcRef.current > 450) {
-            lastIndicatorRecalcRef.current = now;
-            syncIndicators();
-          }
-
-          if (!hoveringRef.current) {
-            writeOhlc(candle, liveRef.current.instrument.priceDecimals);
-          }
+          pendingTickRef.current = {
+            candle,
+            isNewBar: isNewBar || Boolean(pendingTickRef.current?.isNewBar),
+          };
         },
       }),
       []
@@ -304,39 +282,39 @@ export const DeskChart = React.memo(
         width: el.clientWidth,
         height: el.clientHeight,
         layout: {
-          background: { type: ColorType.Solid, color: BG },
-          textColor: '#6B7280',
+          background: { type: ColorType.Solid, color: theme.bg },
+          textColor: theme.textMuted,
           fontFamily: "'IBM Plex Mono', monospace",
           fontSize: 10.5,
         },
         grid: {
-          vertLines: { color: settings.showGrid ? 'rgba(255, 255, 255, 0.035)' : 'transparent' },
-          horzLines: { color: settings.showGrid ? 'rgba(255, 255, 255, 0.035)' : 'transparent' },
+          vertLines: { color: settings.showGrid ? theme.grid : 'transparent' },
+          horzLines: { color: settings.showGrid ? theme.grid : 'transparent' },
         },
         crosshair: {
           mode: CrosshairMode.Normal,
           vertLine: {
-            color: 'rgba(156, 163, 175, 0.3)',
+            color: 'rgba(148, 163, 184, 0.3)',
             width: 1,
             style: LineStyle.Dashed,
-            labelBackgroundColor: '#1E2430',
+            labelBackgroundColor: theme.crosshairLabelBg,
           },
           horzLine: {
-            color: 'rgba(156, 163, 175, 0.3)',
+            color: 'rgba(148, 163, 184, 0.3)',
             width: 1,
             style: LineStyle.Dashed,
-            labelBackgroundColor: '#1E2430',
+            labelBackgroundColor: theme.crosshairLabelBg,
           },
         },
         rightPriceScale: {
-          borderColor: BORDER,
+          borderColor: theme.border,
           scaleMargins: {
             top: 0.1,
             bottom: settings.showVolume ? 0.2 : 0.08,
           },
         },
         timeScale: {
-          borderColor: BORDER,
+          borderColor: theme.border,
           timeVisible: true,
           secondsVisible: true,
           rightOffset: 14,
@@ -347,23 +325,22 @@ export const DeskChart = React.memo(
 
       chartRef.current = chart;
 
-      // Indicator line series (persistent, hidden when data is empty)
       ema9SeriesRef.current = chart.addLineSeries({
-        color: '#F59E0B',
+        color: '#D97706',
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
         crosshairMarkerVisible: false,
       });
       ema21SeriesRef.current = chart.addLineSeries({
-        color: '#38BDF8',
+        color: '#0284C7',
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
         crosshairMarkerVisible: false,
       });
       vwapSeriesRef.current = chart.addLineSeries({
-        color: '#A855F7',
+        color: '#9333EA',
         lineWidth: 1,
         lineStyle: LineStyle.Dotted,
         priceLineVisible: false,
@@ -371,14 +348,14 @@ export const DeskChart = React.memo(
         crosshairMarkerVisible: false,
       });
       bbUpperRef.current = chart.addLineSeries({
-        color: 'rgba(148, 163, 184, 0.45)',
+        color: 'rgba(148, 163, 184, 0.5)',
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
         crosshairMarkerVisible: false,
       });
       bbMidRef.current = chart.addLineSeries({
-        color: 'rgba(148, 163, 184, 0.28)',
+        color: 'rgba(148, 163, 184, 0.3)',
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
         priceLineVisible: false,
@@ -386,7 +363,7 @@ export const DeskChart = React.memo(
         crosshairMarkerVisible: false,
       });
       bbLowerRef.current = chart.addLineSeries({
-        color: 'rgba(148, 163, 184, 0.45)',
+        color: 'rgba(148, 163, 184, 0.5)',
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
@@ -434,10 +411,28 @@ export const DeskChart = React.memo(
         }
       });
 
+      const syncCanvas = (width: number, height: number) => {
+        sizeRef.current = { width, height };
+        rightScaleWidthRef.current = chart.priceScale('right').width() || 68;
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const w = Math.floor(width * dpr);
+        const h = Math.floor(height * dpr);
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        ctxRef.current = canvas.getContext('2d', { alpha: true });
+      };
+
+      syncCanvas(el.clientWidth, el.clientHeight);
+
       const ro = new ResizeObserver((entries) => {
         const rect = entries[0]?.contentRect;
         if (rect && rect.width > 0 && rect.height > 0) {
           chart.applyOptions({ width: rect.width, height: rect.height });
+          syncCanvas(rect.width, rect.height);
         }
       });
       ro.observe(el);
@@ -457,26 +452,36 @@ export const DeskChart = React.memo(
       };
     }, []);
 
-    // 2. Sync grid & scale options
+    // 2. Sync Theme, Grid & Scale Options
     useEffect(() => {
       chartRef.current?.applyOptions({
+        layout: {
+          background: { type: ColorType.Solid, color: theme.bg },
+          textColor: theme.textMuted,
+        },
         grid: {
-          vertLines: { color: settings.showGrid ? 'rgba(255, 255, 255, 0.035)' : 'transparent' },
-          horzLines: { color: settings.showGrid ? 'rgba(255, 255, 255, 0.035)' : 'transparent' },
+          vertLines: { color: settings.showGrid ? theme.grid : 'transparent' },
+          horzLines: { color: settings.showGrid ? theme.grid : 'transparent' },
+        },
+        crosshair: {
+          vertLine: { labelBackgroundColor: theme.crosshairLabelBg },
+          horzLine: { labelBackgroundColor: theme.crosshairLabelBg },
         },
         rightPriceScale: {
+          borderColor: theme.border,
           scaleMargins: {
             top: 0.1,
             bottom: settings.showVolume ? 0.2 : 0.08,
           },
         },
         timeScale: {
+          borderColor: theme.border,
           secondsVisible: timeframe === '5s' || timeframe === '15s' || timeframe === '30s',
         },
       });
-    }, [settings.showGrid, settings.showVolume, timeframe]);
+    }, [theme, settings.showGrid, settings.showVolume, timeframe]);
 
-    // 3. Rebuild main & volume series on style / instrument / volume change
+    // 3. Rebuild main & volume series on style / instrument / theme / volume change
     useEffect(() => {
       const chart = chartRef.current;
       if (!chart) return;
@@ -486,6 +491,9 @@ export const DeskChart = React.memo(
         candlesCacheRef.current = [];
         liveRef.current.latestCandle = null;
         liveRef.current.currentPrice = 0;
+        targetPriceRef.current = 0;
+        smoothPriceRef.current = 0;
+        pendingTickRef.current = null;
         ema9SeriesRef.current?.setData([]);
         ema21SeriesRef.current?.setData([]);
         vwapSeriesRef.current?.setData([]);
@@ -498,7 +506,7 @@ export const DeskChart = React.memo(
         try {
           chart.removeSeries(mainSeriesRef.current);
         } catch {
-          // Series already removed with previous chart instance
+          // Already removed
         }
         mainSeriesRef.current = null;
       }
@@ -506,7 +514,7 @@ export const DeskChart = React.memo(
         try {
           chart.removeSeries(volSeriesRef.current);
         } catch {
-          // Series already removed with previous chart instance
+          // Already removed
         }
         volSeriesRef.current = null;
       }
@@ -522,7 +530,7 @@ export const DeskChart = React.memo(
 
       if (settings.chartStyle === 'line') {
         mainSeriesRef.current = chart.addLineSeries({
-          color: '#E6E8EC',
+          color: theme.textPrimary,
           lineWidth: 2,
           priceFormat,
           lastValueVisible: true,
@@ -531,13 +539,13 @@ export const DeskChart = React.memo(
       } else {
         const hollow = settings.chartStyle === 'hollow';
         mainSeriesRef.current = chart.addCandlestickSeries({
-          upColor: hollow ? 'transparent' : UP,
-          downColor: DOWN,
+          upColor: hollow ? 'transparent' : theme.up,
+          downColor: theme.down,
           borderVisible: true,
-          borderUpColor: UP,
-          borderDownColor: DOWN,
-          wickUpColor: UP,
-          wickDownColor: DOWN,
+          borderUpColor: theme.up,
+          borderDownColor: theme.down,
+          wickUpColor: theme.up,
+          wickDownColor: theme.down,
           priceFormat,
           lastValueVisible: true,
           priceLineVisible: false,
@@ -558,9 +566,9 @@ export const DeskChart = React.memo(
       }
 
       populateMainSeries();
-    }, [settings.chartStyle, settings.showVolume, instrument.id, instrument.priceDecimals]);
+    }, [settings.chartStyle, settings.showVolume, theme, instrument.id, instrument.priceDecimals]);
 
-    // 4. Sync indicator visibility immediately on toggle
+    // 4. Sync indicator visibility
     useEffect(() => {
       syncIndicators();
     }, [
@@ -570,81 +578,152 @@ export const DeskChart = React.memo(
       settings.indicators.bollinger,
     ]);
 
-    // 5. 60fps Synchronized Institutional Trade & Price Overlay
+    // 5. True Locked-60fps Bresenham Accumulator + Position Entry Overlay
     useEffect(() => {
       let raf = 0;
+      let renderedFrames = 0;
+      let lastFpsSample = performance.now();
+      let lastRafPerf = 0;
+      let accumulator = 0;
+      const FRAME_STEP_MS = 1000 / 60;
 
-      const draw = () => {
+      const draw = (nowPerf: number) => {
         raf = window.requestAnimationFrame(draw);
 
-        const canvas = canvasRef.current;
-        const container = plotContainerRef.current;
-        const chart = chartRef.current;
-        const series = mainSeriesRef.current;
-        if (!canvas || !container || !chart || !series) return;
-
-        const dpr = window.devicePixelRatio || 1;
-        const rect = container.getBoundingClientRect();
-        const w = Math.floor(rect.width * dpr);
-        const h = Math.floor(rect.height * dpr);
-        if (canvas.width !== w || canvas.height !== h) {
-          canvas.width = w;
-          canvas.height = h;
+        if (lastRafPerf === 0) {
+          lastRafPerf = nowPerf;
+        } else {
+          accumulator += Math.min(100, nowPerf - lastRafPerf);
+          lastRafPerf = nowPerf;
         }
 
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
+        if (accumulator < FRAME_STEP_MS - 1.5) return;
+        const dtSec = Math.min(0.1, accumulator / 1000);
+        accumulator = Math.max(0, accumulator - FRAME_STEP_MS);
+        if (accumulator > FRAME_STEP_MS) accumulator = accumulator % FRAME_STEP_MS;
 
+        renderedFrames++;
+        if (nowPerf - lastFpsSample >= 500) {
+          const measured = Math.min(
+            60,
+            Math.round((renderedFrames * 1000) / (nowPerf - lastFpsSample))
+          );
+          if (fpsEl.current) fpsEl.current.textContent = `${measured} FPS`;
+          renderedFrames = 0;
+          lastFpsSample = nowPerf;
+        }
+
+        const chart = chartRef.current;
+        const series = mainSeriesRef.current;
+        if (!chart || !series) return;
+
+        // 5A. Smooth 60fps price easing & frame-paced Lightweight Charts flush
+        const target = targetPriceRef.current;
+        let eased = smoothPriceRef.current;
+        const pending = pendingTickRef.current;
+        let stepped = false;
+
+        if (target > 0) {
+          if (eased <= 0) {
+            eased = target;
+            stepped = true;
+          } else {
+            const diff = target - eased;
+            const eps = Math.pow(10, -liveRef.current.instrument.priceDecimals) * 0.35;
+            if (Math.abs(diff) > eps) {
+              eased += diff * (1 - Math.exp(-dtSec * 20));
+              stepped = true;
+            } else if (eased !== target) {
+              eased = target;
+              stepped = true;
+            }
+          }
+          smoothPriceRef.current = eased;
+        }
+
+        if (pending || (stepped && liveRef.current.latestCandle)) {
+          const curC = pending ? pending.candle : liveRef.current.latestCandle!;
+          const renderClose = eased > 0 ? eased : curC.close;
+          const t = liveRef.current.theme;
+          try {
+            if (liveRef.current.chartStyle === 'line') {
+              (series as ISeriesApi<'Line'>).update({
+                time: curC.time as UTCTimestamp,
+                value: renderClose,
+              });
+            } else {
+              (series as ISeriesApi<'Candlestick'>).update({
+                time: curC.time as UTCTimestamp,
+                open: curC.open,
+                high: Math.max(curC.high, renderClose),
+                low: Math.min(curC.low, renderClose),
+                close: renderClose,
+              });
+            }
+            if (pending && volSeriesRef.current) {
+              volSeriesRef.current.update({
+                time: curC.time as UTCTimestamp,
+                value: curC.volume,
+                color: curC.close >= curC.open ? `${t.up}38` : `${t.down}38`,
+              });
+            }
+          } catch {
+            // Ignore transient mismatch during series swap
+          }
+
+          if (pending) {
+            if (pending.isNewBar || nowPerf - lastIndicatorRecalcRef.current > 450) {
+              lastIndicatorRecalcRef.current = nowPerf;
+              syncIndicators();
+            }
+            if (!hoveringRef.current) {
+              writeOhlc(pending.candle, liveRef.current.instrument.priceDecimals);
+            }
+            pendingTickRef.current = null;
+          }
+        }
+
+        // 5B. Draw Position Entry Line & Live Mark Ray (zero DOM reads)
+        const canvas = canvasRef.current;
+        const { width, height } = sizeRef.current;
+        if (!canvas || width <= 0 || height <= 0) return;
+
+        const ctx = ctxRef.current || canvas.getContext('2d', { alpha: true });
+        if (!ctx) return;
+        ctxRef.current = ctx;
+
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
         ctx.save();
-        ctx.scale(dpr, dpr);
-        ctx.clearRect(0, 0, rect.width, rect.height);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, width, height);
 
         const {
           instrument: inst,
-          timeframe: tf,
           currentPrice: curPrice,
           latestCandle: lastC,
-          positions: activeList,
-          selectedDurationSec: durSec,
+          position: curPos,
+          theme: curTheme,
         } = liveRef.current;
 
-        const rightScaleW = chart.priceScale('right').width() || 68;
-        const plotW = Math.max(0, rect.width - rightScaleW);
-        const plotH = Math.max(0, rect.height - 26);
+        const displayPrice = eased > 0 ? eased : curPrice;
+        const plotW = Math.max(0, width - rightScaleWidthRef.current);
+        const plotH = Math.max(0, height - 26);
 
         ctx.beginPath();
         ctx.rect(0, 0, plotW, plotH);
         ctx.clip();
 
         const ts = chart.timeScale();
-        const tfSec = TIMEFRAME_SECONDS[tf];
-        const nowMs = Date.now();
-
         const lastX = lastC ? ts.timeToCoordinate(lastC.time as UTCTimestamp) : null;
-        const prevX = lastC ? ts.timeToCoordinate((lastC.time - tfSec) as UTCTimestamp) : null;
-        let pxPerBar = ts.options().barSpacing || 9;
-        if (lastX !== null && prevX !== null && lastX - prevX > 1) {
-          pxPerBar = lastX - prevX;
-        }
-        const pxPerSec = pxPerBar / tfSec;
+        const curY = displayPrice > 0 ? series.priceToCoordinate(displayPrice) : null;
 
-        const toX = (ms: number): number | null => {
-          if (!lastC || lastX === null) return null;
-          const sec = ms / 1000;
-          const b = Math.floor(sec / tfSec) * tfSec;
-          const coord = ts.timeToCoordinate(b as UTCTimestamp);
-          if (coord !== null) return coord + (sec - b) * pxPerSec;
-          return lastX + (sec - lastC.time) * pxPerSec;
-        };
-
-        const curY = curPrice > 0 ? series.priceToCoordinate(curPrice) : null;
-        const instPositions = activeList.filter((p) => p.instrumentId === inst.id);
-
-        // Live horizontal mark hairline + subtle dot
+        // Live horizontal mark hairline + dot
         if (curY !== null && curY >= 0 && curY <= plotH) {
           ctx.save();
           ctx.setLineDash([2, 3]);
-          ctx.strokeStyle = 'rgba(230, 232, 236, 0.22)';
+          ctx.strokeStyle = curTheme.isDark
+            ? 'rgba(230, 232, 236, 0.22)'
+            : 'rgba(15, 23, 42, 0.22)';
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(0, curY);
@@ -656,168 +735,71 @@ export const DeskChart = React.memo(
             ctx.save();
             ctx.beginPath();
             ctx.arc(lastX, curY, 3, 0, Math.PI * 2);
-            ctx.fillStyle = lastC && lastC.close >= lastC.open ? UP : DOWN;
+            ctx.fillStyle = lastC && lastC.close >= lastC.open ? curTheme.up : curTheme.down;
             ctx.fill();
             ctx.restore();
           }
         }
 
-        // Subtle expiry guide when no open trade
-        if (instPositions.length === 0 && lastC && lastX !== null) {
-          const guideX = toX(nowMs + durSec * 1000);
-          if (guideX !== null && guideX > 12 && guideX < plotW - 12) {
-            ctx.save();
-            ctx.setLineDash([3, 4]);
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(guideX, 0);
-            ctx.lineTo(guideX, plotH);
-            ctx.stroke();
+        // Open Position Entry Line & Live Unrealized P&L Tag
+        if (curPos && curPos.qty > 0 && curPos.instrumentId === inst.id) {
+          const entryY = series.priceToCoordinate(curPos.avgEntryPrice);
+          if (entryY !== null && entryY >= 0 && entryY <= plotH) {
+            const pnl = (displayPrice - curPos.avgEntryPrice) * curPos.qty;
+            const pnlPct =
+              curPos.avgEntryPrice > 0
+                ? ((displayPrice - curPos.avgEntryPrice) / curPos.avgEntryPrice) * 100
+                : 0;
+            const pnlCol = pnl >= 0 ? curTheme.up : curTheme.down;
 
-            const txt = `+${fmtTimer(durSec)}`;
-            ctx.font = "600 9.5px 'IBM Plex Mono', monospace";
-            const tw = ctx.measureText(txt).width + 10;
-            const bx = Math.min(plotW - tw - 4, Math.max(4, guideX - tw / 2));
-            ctx.fillStyle = '#12161F';
-            ctx.fillRect(bx, 6, tw, 17);
-            ctx.strokeStyle = '#262E3D';
-            ctx.setLineDash([]);
-            ctx.strokeRect(bx, 6, tw, 17);
-            ctx.fillStyle = '#9CA3AF';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(txt, bx + 5, 14.5);
-            ctx.restore();
-          }
-        }
-
-        // Open Positions: crisp horizontal entry line, vertical expiry line, sharp rectangular tag
-        const usedYs: number[] = [];
-
-        instPositions.forEach((pos) => {
-          const entryY = series.priceToCoordinate(pos.entryPrice);
-          if (entryY === null) return;
-
-          const isBuy = pos.side === 'BUY';
-          const isWin = isBuy ? curPrice > pos.entryPrice : curPrice < pos.entryPrice;
-          const isTie = curPrice === pos.entryPrice;
-          const remSec = Math.max(0, (pos.expiryTime - nowMs) / 1000);
-
-          const sideCol = isBuy ? UP : DOWN;
-          const pnlCol = isWin ? UP : isTie ? '#F59E0B' : DOWN;
-
-          const rawEntryX = toX(pos.entryTime);
-          const entryX = rawEntryX !== null ? Math.max(0, Math.min(plotW, rawEntryX)) : 0;
-          const expX = toX(pos.expiryTime);
-
-          // Subtle P&L region shading
-          if (curY !== null && expX !== null) {
-            const x0 = Math.max(0, entryX);
-            const x1 = Math.min(plotW, Math.max(x0 + 2, expX));
-            if (x1 > x0) {
+            if (curY !== null) {
               ctx.save();
               ctx.fillStyle = pnlCol;
               ctx.globalAlpha = 0.055;
-              ctx.fillRect(x0, Math.min(entryY, curY), x1 - x0, Math.abs(curY - entryY));
+              ctx.fillRect(0, Math.min(entryY, curY), plotW, Math.abs(curY - entryY));
               ctx.restore();
             }
-          }
 
-          // Vertical expiration line + sharp top tag
-          if (expX !== null && expX > 4 && expX < plotW - 4) {
             ctx.save();
-            ctx.setLineDash([4, 3]);
-            ctx.strokeStyle = pnlCol;
-            ctx.globalAlpha = 0.7;
-            ctx.lineWidth = 1;
+            ctx.strokeStyle = curTheme.up;
+            ctx.lineWidth = 1.25;
+            ctx.setLineDash([5, 3]);
             ctx.beginPath();
-            ctx.moveTo(expX, 24);
-            ctx.lineTo(expX, plotH);
+            ctx.moveTo(0, entryY);
+            ctx.lineTo(plotW, entryY);
             ctx.stroke();
+            ctx.restore();
 
-            const expTxt = fmtTimer(Math.ceil(remSec));
-            ctx.setLineDash([]);
-            ctx.globalAlpha = 1;
+            const p1 = `BUY ${fmtQty(curPos.qty, inst.qtyDecimals)} ${inst.base}`;
+            const p2 = `${fmtUsd(pnl, true)} (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%)`;
+
+            ctx.save();
             ctx.font = "600 10px 'IBM Plex Mono', monospace";
-            const fw = ctx.measureText(expTxt).width + 12;
-            const fx = Math.min(plotW - fw - 4, Math.max(4, expX - fw / 2));
-            ctx.fillStyle = '#0E1117';
-            ctx.fillRect(fx, 6, fw, 18);
+            const w1 = ctx.measureText(p1).width;
+            const w2 = ctx.measureText(p2).width;
+            const boxW = w1 + w2 + 26;
+            const boxH = 21;
+            const boxX = Math.max(8, plotW - boxW - 10);
+            const boxTop = Math.max(24, Math.min(plotH - boxH - 8, entryY - boxH / 2));
+
+            ctx.fillStyle = curTheme.panel;
+            ctx.fillRect(boxX, boxTop, boxW, boxH);
             ctx.strokeStyle = pnlCol;
             ctx.lineWidth = 1;
-            ctx.strokeRect(fx, 6, fw, 18);
-            ctx.fillStyle = '#E6E8EC';
+            ctx.strokeRect(boxX, boxTop, boxW, boxH);
+
+            ctx.fillStyle = curTheme.up;
+            ctx.fillRect(boxX, boxTop, 3, boxH);
+
             ctx.textBaseline = 'middle';
-            ctx.fillText(expTxt, fx + 6, 15);
+            const ty = boxTop + boxH / 2 + 0.5;
+            ctx.fillStyle = curTheme.textPrimary;
+            ctx.fillText(p1, boxX + 9, ty);
+            ctx.fillStyle = pnlCol;
+            ctx.fillText(p2, boxX + 9 + w1 + 10, ty);
             ctx.restore();
           }
-
-          // Horizontal entry line
-          ctx.save();
-          ctx.strokeStyle = sideCol;
-          ctx.lineWidth = 1.25;
-          ctx.setLineDash([5, 3]);
-          ctx.beginPath();
-          ctx.moveTo(entryX, entryY);
-          ctx.lineTo(plotW, entryY);
-          ctx.stroke();
-          ctx.restore();
-
-          // Entry marker square
-          if (rawEntryX !== null && rawEntryX >= 0 && rawEntryX <= plotW) {
-            ctx.save();
-            ctx.fillStyle = '#090B0F';
-            ctx.fillRect(rawEntryX - 3.5, entryY - 3.5, 7, 7);
-            ctx.strokeStyle = sideCol;
-            ctx.lineWidth = 1.75;
-            ctx.strokeRect(rawEntryX - 3.5, entryY - 3.5, 7, 7);
-            ctx.restore();
-          }
-
-          // Sharp institutional rectangular position tag
-          let tagY = Math.max(26, Math.min(plotH - 18, entryY));
-          for (const oy of usedYs) {
-            if (Math.abs(tagY - oy) < 24) {
-              tagY = oy + 25 <= plotH - 16 ? oy + 25 : oy - 25;
-            }
-          }
-          usedYs.push(tagY);
-
-          const estPnl = isWin ? pos.stake * (pos.payoutPct / 100) : isTie ? 0 : -pos.stake;
-          const p1 = `${pos.side} ${fmtUsd(pos.stake)}`;
-          const p2 = fmtTimer(Math.ceil(remSec));
-          const p3 = fmtUsd(estPnl, true);
-
-          ctx.save();
-          ctx.font = "600 10px 'IBM Plex Mono', monospace";
-          const w1 = ctx.measureText(p1).width;
-          const w2 = ctx.measureText(p2).width;
-          const w3 = ctx.measureText(p3).width;
-          const boxW = w1 + w2 + w3 + 32;
-          const boxH = 21;
-          const boxX = Math.max(8, Math.min(plotW - boxW - 8, plotW - boxW - 10));
-          const boxTop = tagY - boxH / 2;
-
-          ctx.fillStyle = '#0E1117';
-          ctx.fillRect(boxX, boxTop, boxW, boxH);
-          ctx.strokeStyle = pnlCol;
-          ctx.lineWidth = 1;
-          ctx.strokeRect(boxX, boxTop, boxW, boxH);
-
-          // Left side color bar
-          ctx.fillStyle = sideCol;
-          ctx.fillRect(boxX, boxTop, 3, boxH);
-
-          ctx.textBaseline = 'middle';
-          const ty = boxTop + boxH / 2 + 0.5;
-          ctx.fillStyle = '#E6E8EC';
-          ctx.fillText(p1, boxX + 9, ty);
-          ctx.fillStyle = '#9CA3AF';
-          ctx.fillText(p2, boxX + 9 + w1 + 9, ty);
-          ctx.fillStyle = pnlCol;
-          ctx.fillText(p3, boxX + 9 + w1 + 9 + w2 + 9, ty);
-          ctx.restore();
-        });
+        }
 
         ctx.restore();
       };
@@ -838,11 +820,16 @@ export const DeskChart = React.memo(
     };
 
     return (
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#090B0F]">
-        {/* Docked Institutional Chart Toolbar (32px, 1px hairline border) */}
-        <div className="h-8 shrink-0 border-b border-[#1A1F2B] bg-[#0E1117] px-2.5 flex items-center justify-between gap-3 overflow-x-auto no-scrollbar">
+      <div
+        className="flex-1 flex flex-col min-w-0 min-h-0"
+        style={{ backgroundColor: theme.bg }}
+      >
+        {/* Docked Chart Toolbar */}
+        <div
+          className="h-8 shrink-0 border-b px-2.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar"
+          style={{ backgroundColor: theme.panel, borderColor: theme.border }}
+        >
           <div className="flex items-center gap-2 shrink-0">
-            {/* Timeframes */}
             <div className="flex items-center gap-0.5">
               {TIMEFRAMES.map((tf) => {
                 const active = tf === timeframe;
@@ -850,11 +837,11 @@ export const DeskChart = React.memo(
                   <button
                     key={tf}
                     onClick={() => onTimeframeChange(tf)}
-                    className={`px-1.5 py-0.5 text-[11px] font-mono font-medium transition-colors cursor-pointer ${
-                      active
-                        ? 'text-white bg-[#1C2230]'
-                        : 'text-[#788296] hover:text-[#D1D5DB]'
-                    }`}
+                    className="px-1.5 py-0.5 text-[11px] font-mono font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: active ? theme.surface : 'transparent',
+                      color: active ? theme.textPrimary : theme.textMuted,
+                    }}
                   >
                     {tf}
                   </button>
@@ -862,140 +849,137 @@ export const DeskChart = React.memo(
               })}
             </div>
 
-            <span className="h-3.5 w-px bg-[#1F2633]" />
+            <span className="h-3.5 w-px" style={{ backgroundColor: theme.border }} />
 
-            {/* Series Style */}
             <div className="flex items-center gap-0.5">
               <button
                 onClick={() => onChangeStyle('candles')}
                 title="Candlesticks"
-                className={`p-1 transition-colors cursor-pointer ${
-                  settings.chartStyle === 'candles'
-                    ? 'text-white bg-[#1C2230]'
-                    : 'text-[#788296] hover:text-[#D1D5DB]'
-                }`}
+                className="p-1 cursor-pointer"
+                style={{
+                  backgroundColor: settings.chartStyle === 'candles' ? theme.surface : 'transparent',
+                  color: settings.chartStyle === 'candles' ? theme.textPrimary : theme.textMuted,
+                }}
               >
                 <CandleIcon className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => onChangeStyle('hollow')}
-                title="Hollow Candles"
-                className={`p-1 transition-colors cursor-pointer ${
-                  settings.chartStyle === 'hollow'
-                    ? 'text-white bg-[#1C2230]'
-                    : 'text-[#788296] hover:text-[#D1D5DB]'
-                }`}
+                title="Hollow"
+                className="p-1 cursor-pointer"
+                style={{
+                  backgroundColor: settings.chartStyle === 'hollow' ? theme.surface : 'transparent',
+                  color: settings.chartStyle === 'hollow' ? theme.textPrimary : theme.textMuted,
+                }}
               >
                 <Layers className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => onChangeStyle('line')}
                 title="Line"
-                className={`p-1 transition-colors cursor-pointer ${
-                  settings.chartStyle === 'line'
-                    ? 'text-white bg-[#1C2230]'
-                    : 'text-[#788296] hover:text-[#D1D5DB]'
-                }`}
+                className="p-1 cursor-pointer"
+                style={{
+                  backgroundColor: settings.chartStyle === 'line' ? theme.surface : 'transparent',
+                  color: settings.chartStyle === 'line' ? theme.textPrimary : theme.textMuted,
+                }}
               >
                 <TrendingUp className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <span className="h-3.5 w-px bg-[#1F2633]" />
+            <span className="h-3.5 w-px" style={{ backgroundColor: theme.border }} />
 
-            {/* Real Mathematical Indicator Toggles */}
             <div className="flex items-center gap-1 text-[10.5px] font-mono">
-              <button
-                onClick={() => onToggleIndicator('ema9')}
-                className={`px-1.5 py-0.5 transition-colors cursor-pointer ${
-                  settings.indicators.ema9
-                    ? 'text-[#F59E0B] bg-[#F59E0B]/10'
-                    : 'text-[#6B7280] hover:text-[#D1D5DB]'
-                }`}
-              >
-                EMA9
-              </button>
-              <button
-                onClick={() => onToggleIndicator('ema21')}
-                className={`px-1.5 py-0.5 transition-colors cursor-pointer ${
-                  settings.indicators.ema21
-                    ? 'text-[#38BDF8] bg-[#38BDF8]/10'
-                    : 'text-[#6B7280] hover:text-[#D1D5DB]'
-                }`}
-              >
-                EMA21
-              </button>
-              <button
-                onClick={() => onToggleIndicator('vwap')}
-                className={`px-1.5 py-0.5 transition-colors cursor-pointer ${
-                  settings.indicators.vwap
-                    ? 'text-[#A855F7] bg-[#A855F7]/10'
-                    : 'text-[#6B7280] hover:text-[#D1D5DB]'
-                }`}
-              >
-                VWAP
-              </button>
-              <button
-                onClick={() => onToggleIndicator('bollinger')}
-                className={`px-1.5 py-0.5 transition-colors cursor-pointer ${
-                  settings.indicators.bollinger
-                    ? 'text-[#CBD5E1] bg-white/10'
-                    : 'text-[#6B7280] hover:text-[#D1D5DB]'
-                }`}
-              >
-                BB(20)
-              </button>
+              {(
+                [
+                  ['ema9', 'EMA9', '#D97706'],
+                  ['ema21', 'EMA21', '#0284C7'],
+                  ['vwap', 'VWAP', '#9333EA'],
+                  ['bollinger', 'BB(20)', theme.textPrimary],
+                ] as [keyof IndicatorConfig, string, string][]
+              ).map(([key, label, col]) => {
+                const active = settings.indicators[key];
+                return (
+                  <button
+                    key={key}
+                    onClick={() => onToggleIndicator(key)}
+                    className="px-1.5 py-0.5 cursor-pointer"
+                    style={{
+                      backgroundColor: active ? theme.surface : 'transparent',
+                      color: active ? col : theme.textMuted,
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Zoom & Reset Controls (cleanly anchored right, zero overflow) */}
-          <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              onClick={() => zoom(1.22)}
-              title="Zoom In"
-              className="p-1 text-[#788296] hover:text-white cursor-pointer"
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              ref={fpsEl}
+              className="text-[10px] font-mono tabular-nums"
+              style={{ color: theme.textMuted }}
             >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => zoom(0.82)}
-              title="Zoom Out"
-              className="p-1 text-[#788296] hover:text-white cursor-pointer"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={resetView}
-              title="Snap to Real-Time"
-              className="p-1 text-[#788296] hover:text-white cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-            </button>
+              60 FPS
+            </span>
+            <span className="h-3.5 w-px" style={{ backgroundColor: theme.border }} />
+            <div className="flex items-center gap-0.5">
+              <button
+                onClick={() => zoom(1.22)}
+                title="Zoom In"
+                className="p-1 cursor-pointer"
+                style={{ color: theme.textMuted }}
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => zoom(0.82)}
+                title="Zoom Out"
+                className="p-1 cursor-pointer"
+                style={{ color: theme.textMuted }}
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={resetView}
+                title="Reset View"
+                className="p-1 cursor-pointer"
+                style={{ color: theme.textMuted }}
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Chart Canvas Area */}
+        {/* Chart Canvas */}
         <div className="relative flex-1 min-h-0">
-          {/* Pure TradingView-style borderless inline OHLCV legend */}
-          <div className="pointer-events-none absolute top-1.5 left-2.5 z-20 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] font-mono tabular-nums text-[#788296]">
-            <span className="text-[#9CA3AF] font-semibold">{instrument.symbol}</span>
-            <span>
-              O <span ref={oEl} className="text-[#D1D5DB]">—</span>
+          <div
+            className="pointer-events-none absolute top-1.5 left-2.5 z-20 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] font-mono tabular-nums"
+            style={{ color: theme.textMuted }}
+          >
+            <span className="font-semibold" style={{ color: theme.textPrimary }}>
+              {instrument.symbol}
             </span>
             <span>
-              H <span ref={hEl} className="text-[#0ECB81]">—</span>
+              O <span ref={oEl} style={{ color: theme.textPrimary }}>—</span>
             </span>
             <span>
-              L <span ref={lEl} className="text-[#F6465D]">—</span>
+              H <span ref={hEl} style={{ color: theme.up }}>—</span>
             </span>
             <span>
-              C <span ref={cEl} className="text-white font-medium">—</span>
+              L <span ref={lEl} style={{ color: theme.down }}>—</span>
+            </span>
+            <span>
+              C <span ref={cEl} style={{ color: theme.textPrimary }} className="font-medium">—</span>
             </span>
             <span ref={pctEl} className="font-medium">
               0.000%
             </span>
             <span>
-              Vol <span ref={volEl} className="text-[#9CA3AF]">—</span>
+              V <span ref={volEl} style={{ color: theme.textSecondary }}>—</span>
             </span>
           </div>
 
@@ -1005,9 +989,16 @@ export const DeskChart = React.memo(
             className="pointer-events-none absolute inset-0 w-full h-full z-10"
           />
           {isLoading && (
-            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#090B0F]/70">
-              <span className="text-[11px] font-mono text-[#9CA3AF] tracking-wide">
-                LOADING {instrument.symbol} {timeframe.toUpperCase()}...
+            <div
+              className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
+              style={{
+                backgroundColor: theme.isDark
+                  ? 'rgba(9, 11, 15, 0.7)'
+                  : 'rgba(255, 255, 255, 0.7)',
+              }}
+            >
+              <span className="text-[11px] font-mono" style={{ color: theme.textSecondary }}>
+                Loading {instrument.symbol}...
               </span>
             </div>
           )}

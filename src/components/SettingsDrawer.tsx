@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
-import { ChartSeriesStyle, DeskSettings, IndicatorConfig } from '../types/desk';
+import { Moon, Sun, X } from 'lucide-react';
+import { ChartSeriesStyle, DeskSettings, DeskThemeId, IndicatorConfig } from '../types/desk';
+import { DeskTheme } from '../data/instruments';
 
 interface SettingsDrawerProps {
   isOpen: boolean;
@@ -13,6 +14,7 @@ interface SettingsDrawerProps {
   isElectron: boolean;
   onToggleFullScreen: () => void;
   onToggleKiosk: () => void;
+  theme: DeskTheme;
 }
 
 export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
@@ -26,6 +28,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   isElectron,
   onToggleFullScreen,
   onToggleKiosk,
+  theme,
 }) => {
   const [balInput, setBalInput] = useState(String(settings.startingBalance));
 
@@ -39,100 +42,120 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Session Configuration"
-        className="w-full max-w-lg bg-[#0E1117] border border-[#252C3B] shadow-2xl flex flex-col"
+        aria-label="Settings"
+        className="w-full max-w-md border shadow-2xl flex flex-col"
+        style={{
+          backgroundColor: theme.panel,
+          borderColor: theme.border,
+          color: theme.textPrimary,
+        }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="h-10 px-4 border-b border-[#1A1F2B] flex items-center justify-between">
-          <span className="text-xs font-semibold uppercase tracking-wider text-white">
-            Session Configuration
-          </span>
+        <div
+          className="h-10 px-4 border-b flex items-center justify-between"
+          style={{ borderColor: theme.border }}
+        >
+          <span className="text-xs font-semibold uppercase tracking-wider">Settings</span>
           <button
             onClick={onClose}
-            className="p-1 text-[#788296] hover:text-white cursor-pointer"
+            className="p-1 cursor-pointer"
+            style={{ color: theme.textSecondary }}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-4 space-y-5 text-xs">
-          {/* Account */}
+          {/* Theme */}
           <div className="space-y-2">
-            <div className="text-[10px] font-mono uppercase tracking-wider text-[#6B7280]">
-              Local Account
+            <div className="text-[10px] font-mono uppercase tracking-wider" style={{ color: theme.textMuted }}>
+              Theme
             </div>
-            <div className="flex items-end gap-2">
-              <div className="flex-1">
-                <label className="block text-[11px] text-[#9CA3AF] mb-1">
-                  Starting Balance (USD)
-                </label>
-                <input
-                  type="number"
-                  min={100}
-                  step={1000}
-                  value={balInput}
-                  onChange={(e) => setBalInput(e.target.value)}
-                  className="w-full px-2.5 py-1.5 bg-[#090B0F] border border-[#222836] font-mono text-white outline-none focus:border-[#3B82F6]"
-                />
-              </div>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: 'dark', label: 'Dark', icon: Moon },
+                  { id: 'light', label: 'White / Light', icon: Sun },
+                ] as { id: DeskThemeId; label: string; icon: typeof Moon }[]
+              ).map((item) => {
+                const Icon = item.icon;
+                const active = settings.theme === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => onUpdate({ theme: item.id })}
+                    className="flex items-center justify-center gap-2 py-2 border font-semibold cursor-pointer"
+                    style={{
+                      backgroundColor: active ? theme.accent : theme.panelAlt,
+                      borderColor: active ? theme.accent : theme.border,
+                      color: active ? '#FFFFFF' : theme.textPrimary,
+                    }}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Account */}
+          <div className="space-y-2 pt-3 border-t" style={{ borderColor: theme.border }}>
+            <div className="text-[10px] font-mono uppercase tracking-wider" style={{ color: theme.textMuted }}>
+              Starting Cash (USD)
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={100}
+                step={1000}
+                value={balInput}
+                onChange={(e) => setBalInput(e.target.value)}
+                className="flex-1 px-2.5 py-1.5 border font-mono outline-none"
+                style={{
+                  backgroundColor: theme.bg,
+                  borderColor: theme.border,
+                  color: theme.textPrimary,
+                }}
+              />
               <button
                 onClick={applyReset}
-                className="px-3 py-1.5 bg-[#0ECB81] hover:bg-[#14DE90] text-[#061810] font-semibold cursor-pointer"
+                className="px-3 py-1.5 font-semibold text-white cursor-pointer"
+                style={{ backgroundColor: theme.accent }}
               >
-                Reset Session
+                Reset
               </button>
               <button
                 onClick={onClearLedger}
-                className="px-3 py-1.5 bg-[#171C26] hover:bg-[#222938] text-[#D1D5DB] border border-[#252C3B] cursor-pointer"
+                className="px-3 py-1.5 border cursor-pointer"
+                style={{ borderColor: theme.border, color: theme.textSecondary }}
               >
-                Clear Ledger
+                Clear
               </button>
-            </div>
-
-            <div className="flex items-center justify-between pt-2">
-              <span className="text-[#9CA3AF]">Payout Override</span>
-              <select
-                value={settings.customPayoutPct ?? 'default'}
-                onChange={(e) =>
-                  onUpdate({
-                    customPayoutPct: e.target.value === 'default' ? null : Number(e.target.value),
-                  })
-                }
-                className="px-2 py-1 bg-[#090B0F] border border-[#222836] font-mono text-white outline-none"
-              >
-                <option value="default">Instrument Default</option>
-                <option value="80">80%</option>
-                <option value="85">85%</option>
-                <option value="90">90%</option>
-                <option value="95">95%</option>
-              </select>
             </div>
           </div>
 
           {/* Chart & Indicators */}
-          <div className="space-y-2.5 pt-3 border-t border-[#1A1F2B]">
-            <div className="text-[10px] font-mono uppercase tracking-wider text-[#6B7280]">
-              Chart Display
-            </div>
-
+          <div className="space-y-2.5 pt-3 border-t" style={{ borderColor: theme.border }}>
             <div className="flex items-center justify-between">
-              <span className="text-[#9CA3AF]">Series Style</span>
+              <span style={{ color: theme.textSecondary }}>Chart Style</span>
               <div className="flex gap-1 font-mono">
                 {(['candles', 'hollow', 'line'] as ChartSeriesStyle[]).map((st) => (
                   <button
                     key={st}
                     onClick={() => onUpdate({ chartStyle: st })}
-                    className={`px-2.5 py-1 capitalize border cursor-pointer ${
-                      settings.chartStyle === st
-                        ? 'bg-[#1D2433] border-[#3B82F6] text-white'
-                        : 'bg-[#090B0F] border-[#1A1F2B] text-[#788296]'
-                    }`}
+                    className="px-2.5 py-1 capitalize border cursor-pointer"
+                    style={{
+                      backgroundColor: settings.chartStyle === st ? theme.accent : theme.panelAlt,
+                      borderColor: settings.chartStyle === st ? theme.accent : theme.border,
+                      color: settings.chartStyle === st ? '#FFFFFF' : theme.textSecondary,
+                    }}
                   >
                     {st}
                   </button>
@@ -140,30 +163,31 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-1 font-mono text-[11px]">
+            <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
               {(
                 [
-                  ['showGrid', 'Gridlines', settings.showGrid],
-                  ['showVolume', 'Volume Bars', settings.showVolume],
-                  ['soundEnabled', 'Fill Audio', settings.soundEnabled],
+                  ['showGrid', 'Grid', settings.showGrid],
+                  ['showVolume', 'Volume', settings.showVolume],
+                  ['soundEnabled', 'Sound', settings.soundEnabled],
                 ] as const
               ).map(([key, label, active]) => (
                 <label
                   key={key}
-                  className="flex items-center justify-between px-2.5 py-1.5 bg-[#090B0F] border border-[#1A1F2B] cursor-pointer"
+                  className="flex items-center justify-between px-2.5 py-1.5 border cursor-pointer"
+                  style={{ backgroundColor: theme.panelAlt, borderColor: theme.border }}
                 >
-                  <span className="text-[#D1D5DB]">{label}</span>
+                  <span>{label}</span>
                   <input
                     type="checkbox"
                     checked={active}
                     onChange={(e) => onUpdate({ [key]: e.target.checked })}
-                    className="accent-[#3B82F6]"
+                    className="accent-blue-600"
                   />
                 </label>
               ))}
             </div>
 
-            <div className="grid grid-cols-4 gap-1.5 pt-1 font-mono text-[11px]">
+            <div className="grid grid-cols-4 gap-1.5 font-mono text-[11px]">
               {(
                 [
                   ['ema9', 'EMA 9'],
@@ -171,55 +195,57 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   ['vwap', 'VWAP'],
                   ['bollinger', 'BB(20)'],
                 ] as [keyof IndicatorConfig, string][]
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  onClick={() => onToggleIndicator(key)}
-                  className={`py-1.5 border cursor-pointer ${
-                    settings.indicators[key]
-                      ? 'bg-[#1D2433] border-[#3B82F6] text-white'
-                      : 'bg-[#090B0F] border-[#1A1F2B] text-[#788296]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+              ).map(([key, label]) => {
+                const active = settings.indicators[key];
+                return (
+                  <button
+                    key={key}
+                    onClick={() => onToggleIndicator(key)}
+                    className="py-1.5 border cursor-pointer"
+                    style={{
+                      backgroundColor: active ? theme.accent : theme.panelAlt,
+                      borderColor: active ? theme.accent : theme.border,
+                      color: active ? '#FFFFFF' : theme.textSecondary,
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Window / Kiosk */}
-          <div className="space-y-2 pt-3 border-t border-[#1A1F2B]">
-            <div className="text-[10px] font-mono uppercase tracking-wider text-[#6B7280]">
-              Window & Hotkeys
-            </div>
-            <div className="flex items-center gap-2">
+          {/* Window */}
+          <div className="flex gap-2 pt-3 border-t" style={{ borderColor: theme.border }}>
+            <button
+              onClick={onToggleFullScreen}
+              className="px-3 py-1.5 border font-mono cursor-pointer"
+              style={{ borderColor: theme.border, backgroundColor: theme.panelAlt }}
+            >
+              Full-Screen (F11)
+            </button>
+            {isElectron && (
               <button
-                onClick={onToggleFullScreen}
-                className="px-3 py-1.5 bg-[#171C26] hover:bg-[#222938] border border-[#252C3B] text-white font-mono cursor-pointer"
+                onClick={onToggleKiosk}
+                className="px-3 py-1.5 border font-mono cursor-pointer"
+                style={{ borderColor: theme.border, backgroundColor: theme.panelAlt }}
               >
-                Full-Screen (F11)
+                Kiosk (Ctrl+Shift+K)
               </button>
-              {isElectron && (
-                <button
-                  onClick={onToggleKiosk}
-                  className="px-3 py-1.5 bg-[#171C26] hover:bg-[#222938] border border-[#252C3B] text-white font-mono cursor-pointer"
-                >
-                  Kiosk Mode (Ctrl+Shift+K)
-                </button>
-              )}
-            </div>
-            <div className="text-[10.5px] font-mono text-[#6B7280]">
-              Shortcuts: B = Buy · S = Sell · F11 = Full-Screen · Esc = Exit / Close
-            </div>
+            )}
           </div>
         </div>
 
-        <div className="px-4 py-2.5 border-t border-[#1A1F2B] bg-[#0B0E14] flex justify-end">
+        <div
+          className="px-4 py-2.5 border-t flex justify-end"
+          style={{ borderColor: theme.border, backgroundColor: theme.panelAlt }}
+        >
           <button
             onClick={onClose}
-            className="px-4 py-1.5 bg-[#1D2433] hover:bg-[#273145] text-white text-xs font-medium cursor-pointer"
+            className="px-4 py-1.5 text-white text-xs font-medium cursor-pointer"
+            style={{ backgroundColor: theme.accent }}
           >
-            Close
+            Done
           </button>
         </div>
       </div>

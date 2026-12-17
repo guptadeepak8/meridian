@@ -5,9 +5,12 @@ export interface Instrument {
   quote: string;
   name: string;
   binanceSymbol: string;
+  krakenSymbol: string;
   priceDecimals: number;
   qtyDecimals: number;
-  payoutPct: number;
+  defaultQty: number;
+  qtyStep: number;
+  qtyPresets: number[];
 }
 
 export type Timeframe = '5s' | '15s' | '30s' | '1m' | '5m' | '15m' | '1h';
@@ -39,13 +42,13 @@ export interface OrderBookLevel {
 }
 
 export interface OrderBookSnapshot {
-  asks: OrderBookLevel[]; // sorted descending (highest top -> best ask bottom)
-  bids: OrderBookLevel[]; // sorted descending (best bid top -> lowest bottom)
+  asks: OrderBookLevel[];
+  bids: OrderBookLevel[];
   bestAsk: number;
   bestBid: number;
   spread: number;
   spreadBps: number;
-  bidVolumeRatio: number; // 0..100
+  bidVolumeRatio: number;
   updatedAt: number;
 }
 
@@ -69,28 +72,27 @@ export interface Ticker24h {
   updatedAt: number;
 }
 
-export type TradeSide = 'BUY' | 'SELL';
-export type TradeOutcome = 'WIN' | 'LOSS' | 'TIE';
+export interface Position {
+  instrumentId: string;
+  symbol: string;
+  base: string;
+  qty: number;
+  avgEntryPrice: number;
+  openedAt: number;
+}
 
-export interface ActivePosition {
+export interface ClosedTrade {
   id: string;
   instrumentId: string;
   symbol: string;
-  side: TradeSide;
-  stake: number;
-  payoutPct: number;
-  entryPrice: number;
-  entryTime: number; // ms
-  expiryTime: number; // ms
-  durationSec: number;
-}
-
-export interface ClosedTrade extends ActivePosition {
-  closePrice: number;
-  outcome: TradeOutcome;
+  base: string;
+  qty: number;
+  buyPrice: number;
+  sellPrice: number;
   pnl: number;
-  returnAmount: number;
-  balanceAfter: number;
+  pnlPct: number;
+  closedAt: number;
+  equityAfter: number;
 }
 
 export interface IndicatorConfig {
@@ -101,14 +103,15 @@ export interface IndicatorConfig {
 }
 
 export type ChartSeriesStyle = 'candles' | 'hollow' | 'line';
+export type DeskThemeId = 'dark' | 'light';
 export type ExchangeStatus = 'connected' | 'connecting' | 'error';
 
 export interface DeskSettings {
   startingBalance: number;
+  theme: DeskThemeId;
   chartStyle: ChartSeriesStyle;
   showGrid: boolean;
   showVolume: boolean;
   indicators: IndicatorConfig;
-  customPayoutPct: number | null;
   soundEnabled: boolean;
 }

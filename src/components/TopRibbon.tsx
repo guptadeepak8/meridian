@@ -5,28 +5,32 @@ import {
   Minimize2,
   Minus,
   Monitor,
+  Moon,
   Search,
   Settings,
   Square,
   Copy,
+  Sun,
   X,
 } from 'lucide-react';
 import { ExchangeStatus, Instrument, Ticker24h } from '../types/desk';
 import { WindowState } from '../types/electron';
-import { fmtCompact, fmtPrice, fmtUsd } from '../data/instruments';
+import { DeskTheme, fmtCompact, fmtPrice, fmtUsd } from '../data/instruments';
 
 interface TopRibbonProps {
   instruments: Instrument[];
   activeInstrument: Instrument;
   onSelectInstrument: (id: string) => void;
   tickers: Record<string, Ticker24h>;
-  balance: number;
+  totalEquity: number;
   status: ExchangeStatus;
+  onToggleTheme: () => void;
   onOpenSettings: () => void;
   isElectron: boolean;
   windowState: WindowState;
   onToggleFullScreen: () => void;
   onToggleKiosk: () => void;
+  theme: DeskTheme;
 }
 
 export const TopRibbon: React.FC<TopRibbonProps> = React.memo(function TopRibbon({
@@ -34,13 +38,15 @@ export const TopRibbon: React.FC<TopRibbonProps> = React.memo(function TopRibbon
   activeInstrument,
   onSelectInstrument,
   tickers,
-  balance,
+  totalEquity,
   status,
+  onToggleTheme,
   onOpenSettings,
   isElectron,
   windowState,
   onToggleFullScreen,
   onToggleKiosk,
+  theme,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -69,51 +75,72 @@ export const TopRibbon: React.FC<TopRibbonProps> = React.memo(function TopRibbon
 
   return (
     <header
-      className="h-[42px] shrink-0 bg-[#0E1117] border-b border-[#1A1F2B] flex items-center justify-between px-3 select-none z-40"
-      style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+      className="h-[42px] shrink-0 border-b flex items-center justify-between px-3 select-none z-40"
+      style={{
+        backgroundColor: theme.panel,
+        borderColor: theme.border,
+        color: theme.textPrimary,
+        WebkitAppRegion: 'drag',
+      } as React.CSSProperties}
     >
-      {/* Left: Minimal Wordmark + Instrument Switcher + Live 24h Telemetry */}
+      {/* Left: Brand + Instrument Switcher + 24h Telemetry */}
       <div
         className="flex items-center gap-4 min-w-0"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
-        <div className="flex items-center gap-2 pr-3 border-r border-[#1A1F2B] shrink-0">
-          <span className="w-1.5 h-4 bg-[#0ECB81]" />
-          <span className="text-[12px] font-bold tracking-[0.14em] text-[#E6E8EC]">MERIDIAN</span>
+        <div
+          className="flex items-center gap-2 pr-3 border-r shrink-0"
+          style={{ borderColor: theme.border }}
+        >
+          <span className="w-1.5 h-4" style={{ backgroundColor: theme.up }} />
+          <span className="text-[12px] font-bold tracking-[0.14em]">MERIDIAN</span>
         </div>
 
-        {/* Instrument Selector Dropdown */}
+        {/* Instrument Selector */}
         <div className="relative shrink-0" ref={dropRef}>
           <button
             onClick={() => setMenuOpen((v) => !v)}
-            className="flex items-center gap-1.5 px-2 py-1 hover:bg-[#171C26] transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2 py-1 cursor-pointer"
+            style={{ backgroundColor: menuOpen ? theme.surface : 'transparent' }}
           >
-            <span className="text-[13px] font-bold text-white tracking-tight">
-              {activeInstrument.symbol}
-            </span>
-            <ChevronDown className="w-3.5 h-3.5 text-[#788296]" />
+            <span className="text-[13px] font-bold tracking-tight">{activeInstrument.symbol}</span>
+            <ChevronDown className="w-3.5 h-3.5" style={{ color: theme.textMuted }} />
           </button>
 
           {menuOpen && (
-            <div className="absolute left-0 top-9 w-[360px] bg-[#0E1117] border border-[#252C3B] shadow-2xl z-50">
-              <div className="p-2 border-b border-[#1A1F2B] flex items-center gap-2">
-                <Search className="w-3.5 h-3.5 text-[#6B7280]" />
+            <div
+              className="absolute left-0 top-9 w-[360px] border shadow-2xl z-50"
+              style={{
+                backgroundColor: theme.panel,
+                borderColor: theme.border,
+                color: theme.textPrimary,
+              }}
+            >
+              <div
+                className="p-2 border-b flex items-center gap-2"
+                style={{ borderColor: theme.border }}
+              >
+                <Search className="w-3.5 h-3.5" style={{ color: theme.textMuted }} />
                 <input
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Filter symbol..."
-                  className="w-full bg-transparent text-xs text-white placeholder-[#5B6475] outline-none font-mono"
+                  className="w-full bg-transparent text-xs outline-none font-mono"
+                  style={{ color: theme.textPrimary }}
                   autoFocus
                 />
               </div>
-              <div className="grid grid-cols-12 px-3 py-1.5 text-[10px] font-mono uppercase text-[#6B7280] border-b border-[#1A1F2B]">
+              <div
+                className="grid grid-cols-12 px-3 py-1.5 text-[10px] font-mono uppercase border-b"
+                style={{ color: theme.textMuted, borderColor: theme.border }}
+              >
                 <span className="col-span-4">Pair</span>
                 <span className="col-span-4 text-right">Last</span>
                 <span className="col-span-2 text-right">24h %</span>
                 <span className="col-span-2 text-right">Vol</span>
               </div>
-              <div className="max-h-72 overflow-y-auto divide-y divide-[#151A24]">
+              <div className="max-h-72 overflow-y-auto divide-y" style={{ borderColor: theme.borderSubtle }}>
                 {filtered.map((inst) => {
                   const t = tickers[inst.id];
                   const up = (t?.changePct ?? 0) >= 0;
@@ -125,25 +152,25 @@ export const TopRibbon: React.FC<TopRibbonProps> = React.memo(function TopRibbon
                         setMenuOpen(false);
                         setQuery('');
                       }}
-                      className={`w-full grid grid-cols-12 items-center px-3 py-2 text-[11px] font-mono tabular-nums text-left cursor-pointer ${
-                        inst.id === activeInstrument.id
-                          ? 'bg-[#171E2B] text-white'
-                          : 'hover:bg-[#141923] text-[#D1D5DB]'
-                      }`}
+                      className="w-full grid grid-cols-12 items-center px-3 py-2 text-[11px] font-mono tabular-nums text-left cursor-pointer"
+                      style={{
+                        backgroundColor:
+                          inst.id === activeInstrument.id ? theme.surface : 'transparent',
+                        borderColor: theme.borderSubtle,
+                      }}
                     >
-                      <span className="col-span-4 font-semibold text-white">{inst.symbol}</span>
+                      <span className="col-span-4 font-semibold">{inst.symbol}</span>
                       <span className="col-span-4 text-right">
                         {fmtPrice(t?.price ?? 0, inst.priceDecimals)}
                       </span>
                       <span
-                        className={`col-span-2 text-right ${
-                          up ? 'text-[#0ECB81]' : 'text-[#F6465D]'
-                        }`}
+                        className="col-span-2 text-right"
+                        style={{ color: up ? theme.up : theme.down }}
                       >
                         {up ? '+' : ''}
                         {(t?.changePct ?? 0).toFixed(2)}%
                       </span>
-                      <span className="col-span-2 text-right text-[#788296]">
+                      <span className="col-span-2 text-right" style={{ color: theme.textMuted }}>
                         {fmtCompact(t?.quoteVol24h ?? 0, '$')}
                       </span>
                     </button>
@@ -156,74 +183,97 @@ export const TopRibbon: React.FC<TopRibbonProps> = React.memo(function TopRibbon
 
         {/* Live Mark Price */}
         <div
-          className={`text-[15px] font-mono font-bold tabular-nums shrink-0 ${
-            isUp ? 'text-[#0ECB81]' : 'text-[#F6465D]'
-          }`}
+          className="text-[15px] font-mono font-bold tabular-nums shrink-0"
+          style={{ color: isUp ? theme.up : theme.down }}
         >
           {fmtPrice(price, activeInstrument.priceDecimals)}
         </div>
 
-        {/* Institutional 24h Telemetry Strip */}
-        <div className="hidden lg:flex items-center gap-5 text-[10.5px] font-mono tabular-nums pl-2 border-l border-[#1A1F2B]">
+        {/* 24h Telemetry */}
+        <div
+          className="hidden lg:flex items-center gap-5 text-[10.5px] font-mono tabular-nums pl-2 border-l"
+          style={{ borderColor: theme.border }}
+        >
           <div className="flex flex-col leading-tight">
-            <span className="text-[9.5px] text-[#6B7280]">24h Change</span>
-            <span className={isUp ? 'text-[#0ECB81]' : 'text-[#F6465D]'}>
+            <span className="text-[9.5px]" style={{ color: theme.textMuted }}>
+              24h Change
+            </span>
+            <span style={{ color: isUp ? theme.up : theme.down }}>
               {chgAbs >= 0 ? '+' : ''}
               {fmtPrice(Math.abs(chgAbs), activeInstrument.priceDecimals)} ({isUp ? '+' : ''}
               {chgPct.toFixed(2)}%)
             </span>
           </div>
           <div className="flex flex-col leading-tight">
-            <span className="text-[9.5px] text-[#6B7280]">24h High</span>
-            <span className="text-[#D1D5DB]">
-              {fmtPrice(activeTicker?.high24h ?? 0, activeInstrument.priceDecimals)}
+            <span className="text-[9.5px]" style={{ color: theme.textMuted }}>
+              24h High
             </span>
+            <span>{fmtPrice(activeTicker?.high24h ?? 0, activeInstrument.priceDecimals)}</span>
           </div>
           <div className="flex flex-col leading-tight">
-            <span className="text-[9.5px] text-[#6B7280]">24h Low</span>
-            <span className="text-[#D1D5DB]">
-              {fmtPrice(activeTicker?.low24h ?? 0, activeInstrument.priceDecimals)}
+            <span className="text-[9.5px]" style={{ color: theme.textMuted }}>
+              24h Low
             </span>
+            <span>{fmtPrice(activeTicker?.low24h ?? 0, activeInstrument.priceDecimals)}</span>
           </div>
           <div className="flex flex-col leading-tight">
-            <span className="text-[9.5px] text-[#6B7280]">24h Vol ({activeInstrument.base})</span>
-            <span className="text-[#D1D5DB]">{fmtCompact(activeTicker?.baseVol24h ?? 0)}</span>
+            <span className="text-[9.5px]" style={{ color: theme.textMuted }}>
+              24h Vol ({activeInstrument.base})
+            </span>
+            <span>{fmtCompact(activeTicker?.baseVol24h ?? 0)}</span>
           </div>
           <div className="hidden xl:flex flex-col leading-tight">
-            <span className="text-[9.5px] text-[#6B7280]">24h Turnover</span>
-            <span className="text-[#D1D5DB]">
-              {fmtCompact(activeTicker?.quoteVol24h ?? 0, '$')}
+            <span className="text-[9.5px]" style={{ color: theme.textMuted }}>
+              24h Turnover
             </span>
+            <span>{fmtCompact(activeTicker?.quoteVol24h ?? 0, '$')}</span>
           </div>
         </div>
       </div>
 
-      {/* Right: Account Balance + Feed Dot + Window Controls */}
+      {/* Right: Equity + Theme Toggle + Controls */}
       <div
-        className="flex items-center gap-2 shrink-0"
+        className="flex items-center gap-1.5 shrink-0"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
-        <div className="flex items-center gap-2 pr-3 border-r border-[#1A1F2B] font-mono tabular-nums">
+        <div
+          className="flex items-center gap-2 pr-3 border-r font-mono tabular-nums"
+          style={{ borderColor: theme.border }}
+        >
           <span
-            title={`Exchange feed: ${status}`}
-            className={`w-1.5 h-1.5 rounded-full ${
-              status === 'connected'
-                ? 'bg-[#0ECB81]'
-                : status === 'connecting'
-                ? 'bg-[#F59E0B]'
-                : 'bg-[#F6465D]'
-            }`}
+            title={status}
+            className="w-1.5 h-1.5 rounded-full"
+            style={{
+              backgroundColor:
+                status === 'connected'
+                  ? theme.up
+                  : status === 'connecting'
+                  ? '#D97706'
+                  : theme.down,
+            }}
           />
           <div className="flex items-baseline gap-1.5">
-            <span className="text-[10px] text-[#6B7280] uppercase">Equity</span>
-            <span className="text-[13px] font-bold text-white">{fmtUsd(balance)}</span>
+            <span className="text-[10px] uppercase" style={{ color: theme.textMuted }}>
+              Equity
+            </span>
+            <span className="text-[13px] font-bold">{fmtUsd(totalEquity)}</span>
           </div>
         </div>
 
         <button
+          onClick={onToggleTheme}
+          title={theme.isDark ? 'Switch to Light theme' : 'Switch to Dark theme'}
+          className="p-1.5 cursor-pointer"
+          style={{ color: theme.textSecondary }}
+        >
+          {theme.isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+        </button>
+
+        <button
           onClick={onToggleFullScreen}
           title="Full-Screen (F11)"
-          className="p-1.5 text-[#788296] hover:text-white hover:bg-[#171C26] transition-colors cursor-pointer"
+          className="p-1.5 cursor-pointer"
+          style={{ color: theme.textSecondary }}
         >
           {windowState.isFullScreen ? (
             <Minimize2 className="w-3.5 h-3.5" />
@@ -235,12 +285,9 @@ export const TopRibbon: React.FC<TopRibbonProps> = React.memo(function TopRibbon
         {isElectron && (
           <button
             onClick={onToggleKiosk}
-            title="Borderless Kiosk (Ctrl+Shift+K)"
-            className={`p-1.5 transition-colors cursor-pointer ${
-              windowState.isKiosk
-                ? 'text-[#F59E0B] bg-[#F59E0B]/10'
-                : 'text-[#788296] hover:text-white hover:bg-[#171C26]'
-            }`}
+            title="Kiosk Mode (Ctrl+Shift+K)"
+            className="p-1.5 cursor-pointer"
+            style={{ color: windowState.isKiosk ? '#D97706' : theme.textSecondary }}
           >
             <Monitor className="w-3.5 h-3.5" />
           </button>
@@ -248,23 +295,29 @@ export const TopRibbon: React.FC<TopRibbonProps> = React.memo(function TopRibbon
 
         <button
           onClick={onOpenSettings}
-          title="Session Settings (,)"
-          className="p-1.5 text-[#788296] hover:text-white hover:bg-[#171C26] transition-colors cursor-pointer"
+          title="Settings (,)"
+          className="p-1.5 cursor-pointer"
+          style={{ color: theme.textSecondary }}
         >
           <Settings className="w-3.5 h-3.5" />
         </button>
 
         {isElectron && !windowState.isKiosk && (
-          <div className="flex items-center gap-0.5 pl-1.5 ml-0.5 border-l border-[#1A1F2B]">
+          <div
+            className="flex items-center gap-0.5 pl-1.5 ml-0.5 border-l"
+            style={{ borderColor: theme.border }}
+          >
             <button
               onClick={() => window.electronAPI?.minimize()}
-              className="p-1.5 text-[#788296] hover:text-white hover:bg-[#171C26] cursor-pointer"
+              className="p-1.5 cursor-pointer"
+              style={{ color: theme.textSecondary }}
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => window.electronAPI?.toggleMaximize()}
-              className="p-1.5 text-[#788296] hover:text-white hover:bg-[#171C26] cursor-pointer"
+              className="p-1.5 cursor-pointer"
+              style={{ color: theme.textSecondary }}
             >
               {windowState.isMaximized ? (
                 <Copy className="w-3 h-3" />
@@ -274,7 +327,8 @@ export const TopRibbon: React.FC<TopRibbonProps> = React.memo(function TopRibbon
             </button>
             <button
               onClick={() => window.electronAPI?.close()}
-              className="p-1.5 text-[#788296] hover:text-white hover:bg-[#F6465D] cursor-pointer"
+              className="p-1.5 hover:bg-rose-600 hover:text-white cursor-pointer"
+              style={{ color: theme.textSecondary }}
             >
               <X className="w-3.5 h-3.5" />
             </button>
